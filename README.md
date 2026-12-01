@@ -71,11 +71,18 @@ Teste `http://localhost:3000/` e `http://localhost:3000/api/health`.
 4. Atualize `API_URL` em `src/js/api.js` com a URL real do backend.
 
 ## Endpoints existentes
-- `GET /api/pontos`
+- `GET /api/materiais` e `GET /api/materiais/:id` (catálogo)
+- `GET /api/pontos`, `GET /api/pontos/:id` e `GET /api/pontos/:id/materiais`
+- `GET /api/pontos?bairro=Pinheiros&material=plastico` (filtros opcionais)
+- `GET /api/ponto-materiais?pontoId=vila-mariana` (relação ponto/material)
 - `POST /api/auth/cadastro`
 - `POST /api/auth/login`
-- `GET /api/perfil` e `PUT /api/perfil` (Bearer token)
-- `GET /api/historico` e `POST /api/historico` (Bearer token)
+- `GET /api/perfis` e `GET /api/perfil` (Bearer token; retorna somente o perfil do usuário logado)
+- `PUT` ou `PATCH /api/perfis` (Bearer token; atualiza o próprio perfil)
+- `GET /api/favoritos`, `POST /api/favoritos/:pontoId` e `DELETE /api/favoritos/:pontoId` (Bearer token)
+- `GET /api/historico`, `POST /api/historico` e `DELETE /api/historico/:id` (Bearer token; somente dados do usuário logado)
+
+As rotas de materiais, pontos de coleta e relações são somente leitura. Para criar ou alterar esses dados, use o painel/SQL do Supabase; o backend não oferece gravação pública dessas tabelas.
 
 ## Observações importantes
 - Os pontos iniciais são dados demonstrativos do projeto; confirme os locais, horários e materiais aceitos antes de disponibilizar publicamente.

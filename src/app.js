@@ -2,13 +2,12 @@
 import { Router } from "express";
 
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
-const MATERIAIS = ["plastico", "papel", "vidro", "metal", "eletronicos", "pilhas"];
 
 function erroSupabase(error) {
   return error?.message || "Não foi possível concluir a operação.";
 }
 
-export function criarApi({ supabase, pontos }) {
+export function criarApi({ supabase }) {
   const router = Router();
   const { auth, admin } = supabase;
 
@@ -16,10 +15,12 @@ export function criarApi({ supabase, pontos }) {
     const header = req.headers.authorization || "";
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token) return res.status(401).json({ erro: "Faça login para continuar." });
-    const { data, error } = await auth.auth.getUser(token);
-    if (error || !data?.user) return res.status(401).json({ erro: "Sessão inválida ou expirada." });
-    req.user = data.user;
-    next();
+    try {
+      const { data, error } = await auth.auth.getUser(token);
+      if (error || !data?.user) return res.status(401).json({ erro: "Sessão inválida ou expirada." });
+      req.user = data.user;
+      next();
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
   }
 
   async function perfilDoUsuario(userId) {
@@ -28,7 +29,100 @@ export function criarApi({ supabase, pontos }) {
     return data;
   }
 
-  router.get("/pontos", (_req, res) => res.json({ pontos }));
+  async function listarPontos(ids) {
+    if (ids && !ids.length) return [];
+    let query = admin.from("pontos_coleta").select("*").eq("ativo", true).order("nome");
+    if (ids) query = query.in("id", ids);
+    const { data: registros, error } = await query;
+    if (error) throw error;
+    if (!registros?.length) return [];
+
+    const { data: relacoes, error: relacoesError } = await admin.from("ponto_materiais")
+      .select("ponto_id, material_id").in("ponto_id", registros.map(p => p.id));
+    if (relacoesError) throw relacoesError;
+
+    const materiaisPorPonto = new Map();
+    for (const relacao of relacoes || []) {
+      const materiais = materiaisPorPonto.get(relacao.ponto_id) || [];
+      materiais.push(relacao.material_id);
+      materiaisPorPonto.set(relacao.ponto_id, materiais);
+    }
+
+    return registros.map(p => ({
+      id: p.id,
+      nome: p.nome,
+      endereco: p.endereco,
+      bairro: p.bairro,
+      cidade: p.cidade,
+      lat: p.latitude,
+      lng: p.longitude,
+      dias: p.dias_semana || [],
+      abre: p.hora_abertura,
+      fecha: p.hora_fechamento,
+      horarioDias: p.horario_dias,
+      horarioCurto: p.horario_dias,
+      horarioHoras: p.horario_horas,
+      materiais: materiaisPorPonto.get(p.id) || [],
+      foto: p.foto,
+      sobre: p.sobre,
+      impacto: p.impacto
+    }));
+  }
+
+  router.get("/pontos", async (req, res) => {
+    try {
+      let registros = await listarPontos();
+      const bairro = String(req.query.bairro || "").trim().toLocaleLowerCase("pt-BR");
+      const material = String(req.query.material || "").trim();
+      if (bairro) registros = registros.filter(p => p.bairro?.toLocaleLowerCase("pt-BR").includes(bairro));
+      if (material) registros = registros.filter(p => p.materiais.includes(material));
+      res.json({ pontos: registros });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.get("/pontos/:id/materiais", async (req, res) => {
+    try {
+      const ponto = (await listarPontos([req.params.id]))[0];
+      if (!ponto) return res.status(404).json({ erro: "Ponto de coleta não encontrado." });
+      res.json({ pontoId: ponto.id, materiais: ponto.materiais });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.get("/pontos/:id", async (req, res) => {
+    try {
+      const ponto = (await listarPontos([req.params.id]))[0];
+      if (!ponto) return res.status(404).json({ erro: "Ponto de coleta não encontrado." });
+      res.json({ ponto });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.get("/materiais", async (_req, res) => {
+    try {
+      const { data, error } = await admin.from("materiais").select("*").order("nome");
+      if (error) throw error;
+      res.json({ materiais: data || [] });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.get("/materiais/:id", async (req, res) => {
+    try {
+      const { data, error } = await admin.from("materiais").select("*").eq("id", req.params.id).maybeSingle();
+      if (error) throw error;
+      if (!data) return res.status(404).json({ erro: "Material não encontrado." });
+      res.json({ material: data });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.get("/ponto-materiais", async (req, res) => {
+    try {
+      let query = admin.from("ponto_materiais").select("ponto_id, material_id");
+      const pontoId = String(req.query.pontoId || req.query.ponto_id || "").trim();
+      if (pontoId) query = query.eq("ponto_id", pontoId);
+      const { data, error } = await query;
+      if (error) throw error;
+      res.json({ ponto_materiais: data || [] });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
 
   router.post("/auth/cadastro", async (req, res) => {
     try {
@@ -72,15 +166,16 @@ export function criarApi({ supabase, pontos }) {
     } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
   });
 
-  router.get("/perfil", usuarioAutenticado, async (req, res) => {
+  const obterPerfil = async (req, res) => {
     try {
       const perfil = await perfilDoUsuario(req.user.id);
       if (!perfil) return res.status(404).json({ erro: "Perfil não encontrado." });
       res.json({ usuario: { ...perfil, criadoEm: req.user.created_at } });
     } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
-  });
+  };
+  router.get(["/perfil", "/perfis"], usuarioAutenticado, obterPerfil);
 
-  router.put("/perfil", usuarioAutenticado, async (req, res) => {
+  const atualizarPerfil = async (req, res) => {
     try {
       const atualizacao = {};
       if (req.body?.nome !== undefined) {
@@ -106,7 +201,47 @@ export function criarApi({ supabase, pontos }) {
       if (error) return res.status(400).json({ erro: erroSupabase(error) });
       res.json({ usuario: data });
     } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  };
+  router.put(["/perfil", "/perfis"], usuarioAutenticado, atualizarPerfil);
+  router.patch(["/perfil", "/perfis"], usuarioAutenticado, atualizarPerfil);
+
+  router.get("/favoritos", usuarioAutenticado, async (req, res) => {
+    try {
+      const { data, error } = await admin.from("pontos_favoritos").select("*")
+        .eq("usuario_id", req.user.id).order("criado_em", { ascending: false });
+      if (error) throw error;
+      const pontosFavoritos = await listarPontos((data || []).map(f => f.ponto_id));
+      const pontoPorId = new Map(pontosFavoritos.map(p => [p.id, p]));
+      res.json({ favoritos: (data || []).map(f => ({
+        pontoId: f.ponto_id,
+        criadoEm: f.criado_em,
+        ponto: pontoPorId.get(f.ponto_id) || null
+      })) });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
   });
+
+  const adicionarFavorito = async (req, res) => {
+    try {
+      const ponto = (await listarPontos([req.params.pontoId]))[0];
+      if (!ponto) return res.status(404).json({ erro: "Ponto de coleta não encontrado." });
+      const { error } = await admin.from("pontos_favoritos").upsert({
+        usuario_id: req.user.id, ponto_id: ponto.id
+      }, { onConflict: "usuario_id,ponto_id", ignoreDuplicates: true });
+      if (error) throw error;
+      res.status(201).json({ mensagem: "Ponto adicionado aos favoritos.", pontoId: ponto.id });
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  };
+  router.post("/favoritos/:pontoId", usuarioAutenticado, adicionarFavorito);
+
+  const removerFavorito = async (req, res) => {
+    try {
+      const { error } = await admin.from("pontos_favoritos").delete()
+        .eq("usuario_id", req.user.id).eq("ponto_id", req.params.pontoId);
+      if (error) throw error;
+      res.status(204).end();
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  };
+  router.delete("/favoritos/:pontoId", usuarioAutenticado, removerFavorito);
 
   router.get("/historico", usuarioAutenticado, async (req, res) => {
     try {
@@ -125,9 +260,9 @@ export function criarApi({ supabase, pontos }) {
       const pontoId = String(req.body?.pontoId || "");
       const materiais = req.body?.materiais;
       const pesoKg = req.body?.pesoKg == null ? null : Number(req.body.pesoKg);
-      const ponto = pontos.find(p => p.id === pontoId);
+      const ponto = (await listarPontos([pontoId]))[0];
       if (!ponto) return res.status(400).json({ erro: "Ponto de coleta inválido." });
-      if (!Array.isArray(materiais) || !materiais.length || materiais.some(m => !MATERIAIS.includes(m) || !ponto.materiais.includes(m))) {
+      if (!Array.isArray(materiais) || !materiais.length || materiais.some(m => typeof m !== "string" || !ponto.materiais.includes(m))) {
         return res.status(400).json({ erro: "Selecione materiais aceitos pelo ponto escolhido." });
       }
       if (pesoKg !== null && (!Number.isFinite(pesoKg) || pesoKg < 0 || pesoKg > 500)) {
@@ -141,6 +276,17 @@ export function criarApi({ supabase, pontos }) {
         id: data.id, pontoId: data.ponto_id, materiais: data.materiais,
         pesoKg: data.peso_kg, criadoEm: data.criado_em
       }});
+    } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
+  });
+
+  router.delete("/historico/:id", usuarioAutenticado, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ erro: "Identificador de descarte inválido." });
+      const { error } = await admin.from("historico_descartes").delete()
+        .eq("id", id).eq("usuario_id", req.user.id);
+      if (error) throw error;
+      res.status(204).end();
     } catch (e) { res.status(500).json({ erro: erroSupabase(e) }); }
   });
 

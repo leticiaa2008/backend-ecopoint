@@ -3,7 +3,6 @@ import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import { createClient } from "@supabase/supabase-js";
-import { pontos } from "./src/pontos.js";
 import { criarApi } from "./src/app.js";
 
 const app = express();
@@ -27,7 +26,7 @@ app.use("/api", (req, res, next) => {
   if (!supabase) return res.status(500).json({ erro: "Backend sem configuração do Supabase." });
   next();
 });
-app.use("/api", criarApi({ supabase, pontos }));
+app.use("/api", criarApi({ supabase }));
 app.use((err, _req, res, _next) => {
   console.error(err);
   res.status(500).json({ erro: "Erro interno do servidor." });
